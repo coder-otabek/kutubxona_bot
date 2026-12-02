@@ -141,6 +141,12 @@ async def _create_tables():
                 columns = {row[1] for row in await cur.fetchall()}
             if column not in columns:
                 await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+        # Markaz (veb-panel) uchun: tartib ustuni va o'zgarishlar belgisi
+        for table in ("menu_nodes", "menu_files"):
+            async with conn.execute(f"PRAGMA table_info({table})") as cur:
+                if "sort" not in {row[1] for row in await cur.fetchall()}:
+                    await conn.execute(f"ALTER TABLE {table} ADD COLUMN sort INTEGER")
+        await conn.execute("CREATE TABLE IF NOT EXISTS menu_meta (k TEXT PRIMARY KEY, v TEXT)")
 
         # Turi belgilanmagan (eski) tugmalar: oddiy tugmaga aylantiriladi,
         # nomi statik tugma bilan to'qnashsa — inline bo'lib qoladi.
@@ -157,7 +163,7 @@ async def refresh_menu():
     """Jadvallarni tayyorlaydi, keshni bazadan qayta yuklaydi va asosiy klaviaturalarni yangilaydi."""
     await _create_tables()
     async with aiosqlite.connect(DB_PATH) as conn:
-        async with conn.execute("SELECT id, parent_id, name, kind FROM menu_nodes ORDER BY id") as cur:
+        async with conn.execute("SELECT id, parent_id, name, kind FROM menu_nodes ORDER BY COALESCE(sort, id), id") as cur:
             rows = await cur.fetchall()
         async with conn.execute("SELECT id, key, label FROM menu_anchors") as cur:
             anchors = await cur.fetchall()
@@ -191,6 +197,29 @@ async def refresh_menu():
         kb.keyboard[:] = base[:-1] + _name_rows(_children(anchor_id, REPLY)) + base[-1:]
 
 
+_panel_version = None
+
+
+async def watch_panel(interval: float = 3):
+    """Markaz veb-panelida tugma/kitob o'zgarsa (menu_meta.version), menyuni qayta yuklaydi — bot qayta ishga tushmaydi."""
+    global _panel_version
+    while True:
+        try:
+            async with aiosqlite.connect(DB_PATH) as conn:
+                async with conn.execute("SELECT v FROM menu_meta WHERE k = 'version'") as cur:
+                    row = await cur.fetchone()
+            version = row[0] if row else ""
+            if _panel_version is None:
+                _panel_version = version
+            elif version != _panel_version:
+                _panel_version = version
+                await refresh_menu()
+                logging.info("Menyu veb-paneldan yangilandi")
+        except Exception:
+            logging.exception("Panel o'zgarishlarini tekshirib bo'lmadi")
+        await asyncio.sleep(interval)
+
+
 def _name_rows(ids: list) -> list:
     names = [_nodes[i]["name"] for i in ids]
     return [[types.KeyboardButton(text=n) for n in names[i:i + 2]] for i in range(0, len(names), 2)]
@@ -207,7 +236,7 @@ async def node_items(node_id: int):
     """Tugma kontenti: [(turi, file_id, matn/caption), ...] tartib bilan."""
     async with aiosqlite.connect(DB_PATH) as conn:
         async with conn.execute(
-                "SELECT file_type, file_id, caption FROM menu_files WHERE node_id = ? ORDER BY id",
+                "SELECT file_type, file_id, caption FROM menu_files WHERE node_id = ? ORDER BY COALESCE(sort, id), id",
                 (node_id,)) as cur:
             return await cur.fetchall()
 

@@ -12,7 +12,8 @@ db = Database(DB_PATH)
 #  Handlerlar (dinamik menyu handlers.users ichida birinchi bo'lib ulanadi)
 # =====================================================================
 import middlewares, filters, handlers
-from handlers.users.dynamic_menu import refresh_menu
+import asyncio
+from handlers.users.dynamic_menu import refresh_menu, watch_panel
 from utils.notify_admins import on_startup_notify
 from utils.set_bot_commands import set_default_commands
 
@@ -23,6 +24,8 @@ async def on_startup(dispatcher):
 
     # ✅ Dinamik menyu jadvallari va asosiy menyudagi yangi tugmalar
     await refresh_menu()
+    # ✅ Veb-panel (Markaz) o'zgarishlarini kuzatish
+    asyncio.create_task(watch_panel())
 
     # ✅ 2) Middleware'ni shu yerda ulash ham xavfsizroq
     dispatcher.middleware.setup(DbMiddleware())
